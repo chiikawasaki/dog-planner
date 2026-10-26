@@ -59,7 +59,7 @@ cp .env.example .env
 FastAPI + Gemini + Supabase で動くペットの行動生成 API です。ペットの状態（空腹度・エネルギー・親密度など）を Supabase から読み、Gemini に渡して次の行動や振動パターンを決めさせ、結果を書き戻します。
 
 ```bash
-uvicorn server-gemini:app --reload --host 0.0.0.0 --port 8000
+uvicorn server_gemini:app --reload --host 0.0.0.0 --port 8000
 ```
 
 エンドポイントは 6 つあります。
