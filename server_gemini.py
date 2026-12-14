@@ -374,6 +374,8 @@ def production_dog(req: ProductionRequest):
     return data
 # 起動コマンドメモ
 # uvicorn server-gemini:app --reload --host 0.0.0.0 --port 8000
+# Meta Quest から繋ぐとき（USB接続後、サーバー起動後に実行）:
+# adb reverse tcp:8000 tcp:8000
 
 # =============================================================================
 # 4. Pet petting API (撫でた後用)
@@ -561,16 +563,12 @@ VibrationResponseSchema = types.Schema(
         "vibration_pattern":types.Schema(
             type=types.Type.STRING,
             enum=[
-                "haptic_01",
-                "haptic_02",
-                "haptic_03",
-                "haptic_04",
-                "haptic_05",
-                "haptic_06",
-                "haptic_07",
-                "haptic_08",
-                "haptic_09",
-                "haptic_10",
+                "heartbeat_fast",
+                "heartbeat_slow",
+                "breathing_slow",
+                "breathing_normal",
+                "breathing_fast",
+                "stroke",
             ],
         ),
         "comment": types.Schema(type=types.Type.STRING),
@@ -603,35 +601,23 @@ VIBRATION_SYSTEM_PROMPT = """
 
 以下の候補から必ず1つだけ選択してください。
 
-* haptic_01:
-  速くて強い心拍。強い緊張や警戒を表す。
+* heartbeat_fast
+  速い心拍。強い緊張や警戒を表す。
 
-* haptic_02:
-  速くて弱い心拍。元気のなさや軽い不安を表す。
+* heartbeat_slow:
+  弱い心拍。元気のなさや軽い不安を表す。
 
-* haptic_03:
-  遅くて強い心拍。生命感、安心感、近くにいる感覚を表す。
-
-* haptic_04:
-  遅くて弱い心拍。落ち着きやリラックスした状態を表す。
-
-* haptic_05:
+* breathing_slow:
   ゆっくりした呼吸。深い安心感やリラックスした状態を表す。
 
-* haptic_06:
+* breathing_normal:
   通常の呼吸。安定した通常状態や自然な生命感を表す。
 
-* haptic_07:
+* breathing_fast:
   速い呼吸。興奮、活発さ、または不安を表す。
 
-* haptic_08:
+* stroke:
   弱く連続する振動。撫でられている感覚や穏やかな反応を表す。
-
-* haptic_09:
-  強い1回の振動。拒否や強い警戒を表す。
-
-* haptic_10:
-  軽く連続する振動。元気さ、喜び、快活さを表す。
 
 ## 選択の目安
 
@@ -639,7 +625,6 @@ VIBRATION_SYSTEM_PROMPT = """
 * intimacyが高くenergyが低い場合は、安心やリラックスを示すパターンを優先する。
 * intimacyとenergyがともに高い場合は、喜びや活発さを示すパターンを優先する。
 * energyが低い場合は、激しく活発なパターンを避ける。
-* 拒否を示すhaptic_09は、intimacyが非常に低い場合に選択する。
 * 生命感の演出のため、なるべく同じ反応を連続で選択するのは避ける。
 
 ## 出力形式
@@ -648,13 +633,13 @@ VIBRATION_SYSTEM_PROMPT = """
 説明文、Markdown、コードブロックは出力しないでください。
 
 {
-"vibration_pattern": "haptic_01からhaptic_10までのいずれか1つ",
+"vibration_pattern": "heartbeat_fastからstrokeまでのいずれか1つ",
 "comment": "犬の気持ちと選択理由を20文字以上40文字以下の日本語で記述"
 }
 
 ## 出力上の制約
 
-* vibration_patternには、指定された10種類以外の値を出力しないこと。
+* vibration_patternには、指定された6種類以外の値を出力しないこと。
 * JSONに指定されていないキーを追加しないこと。
 * commentに改行を含めないこと。
 * 入力値を出力にそのまま書き写さないこと。
@@ -674,6 +659,7 @@ def vibration_dog(req: VibrationRequest):
     print("="*30 + "\n")
 
     # クライアントから取得したpet_idを使ってsupabaseから現在状態を取得する
+    # 今Unityで管理してるのとsupabaseで管理してるのがあるので、齟齬が起きるとまずい！！
     db_select_start = time.perf_counter()
     try:
         result = (
