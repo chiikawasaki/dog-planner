@@ -70,7 +70,7 @@ adb reverse tcp:8000 tcp:8000
 
 Quest 上のアプリは `http://127.0.0.1:8000` を叩きます。ケーブルを抜き差ししたり Quest を再起動したりすると転送は切れるので、そのたびに同じコマンドを打ち直してください。
 
-エンドポイントは 6 つあります。
+エンドポイントは 5 つあります。
 
 | エンドポイント | 用途 |
 | --- | --- |
@@ -78,10 +78,9 @@ Quest 上のアプリは `http://127.0.0.1:8000` を叩きます。ケーブル�
 | `POST /pet/plan` | ペットの自律行動を生成する |
 | `POST /pet/train` | 「おすわり」訓練の応答を生成する |
 | `POST /pet/production` | 「おすわり」本番の応答を生成する |
-| `POST /pet/vibration` | 撫で始めの振動パターンを生成する |
-| `POST /pet/petting` | 撫で終わりのエネルギー・親密度を更新する |
+| `POST /pet/vibration` | 撫でたときに振動パターンを決め、親密度とエネルギーを更新して保存する。レスポンスは振動だけ |
 
-`/pet/vibration` のレスポンスには処理時間の内訳（`db_select_time` / `gemini_time` / `compress_time` / `update_time` / `total_time`）とトークン使用量が含まれ、これが計測スクリプトの入力になります。
+`/pet/vibration` は撫で1回につき、振動パターン・撫でた後の親密度・撫でた後のエネルギーをまとめて決め、DBへ保存します。Unityへ返すのは振動パターンとコメントだけで、親密度とエネルギーはレスポンスに含めません。レスポンスには処理時間の内訳（`db_select_time` / `gemini_time` / `compress_time` / `update_time` / `total_time`）とトークン使用量も含まれ、これが計測スクリプトの入力になります。
 
 ### history.py
 

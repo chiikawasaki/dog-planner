@@ -378,185 +378,17 @@ def production_dog(req: ProductionRequest):
 # adb reverse tcp:8000 tcp:8000
 
 # =============================================================================
-# 4. Pet petting API (撫でた後用)
-# =============================================================================
-class PettingRequest(BaseModel):
-    # ペットID
-    pet_id:UUID
-    # 撫でた秒数
-    petting_duration:float
-
-# Geminiからのレスポンス定義 (petting)
-PettingResponseSchema = types.Schema(
-    type=types.Type.OBJECT,
-    properties={
-        "intimacy": types.Schema(type=types.Type.NUMBER),
-        "energy": types.Schema(type=types.Type.NUMBER),
-        "comment": types.Schema(type=types.Type.STRING),
-    },
-    required=["intimacy", "energy", "comment"],
-)
-
-PETTING_SYSTEM_PROMPT = """
-あなたは犬です。
-ユーザーが撫でる動作を行ったら、親密度とエネルギーを決定する役目を持っています。
-以下の入力に対して、決まった出力を行なってください。
-### 入力値
-- energy:犬が現在どれくらい元気かを表す値。0.0-1.0の値を取り、1.0に近いほど元気。
-- intimacy:犬とユーザーの親密度を表す値。0.0-1.0の値を取り、1.0に近いほど親交が深い。
-- petting_duration: ユーザーが犬を撫でた時間。
-### 出力ルール
-出力はJSON形式で行うこと。
-- `intimacy`: 0.0から1.0の範囲の値をとる。親密度は1.0に近いほど親交が深い。petting_durationやenergyが多いほど上昇しやすい。通常は0.01前後を目安に上昇させる。
-- `energy`: 撫でた後のエネルギー値。0.0~1.0の値で返すこと。嬉しいと思った時に増える。撫でに満足した時に増える。滅多に増えない。
-- `comment`: 犬の気持ちや判断の理由をここに書く。20~40文字程度で書くこと。
-"""
-
-@app.post("/pet/petting")
-def petting_dog(req: PettingRequest):
-
-    print("\n" + "="*30)
-    print("📢 [Petting] Request Payload Received:")
-    print(req.model_dump_json(indent=2))
-    print("="*30 + "\n")
-    
-    # クライアントから取得したpet_idを使ってsupabaseから現在状態を取得する
-    result = (
-        supabase
-        .table("pet_states")
-        .select("id, energy, intimacy, interaction_history, interaction_summary")
-        .eq("id",str(req.pet_id))
-        .maybe_single()
-        .execute()
-    )
-    
-    # pet_idを持つペットがDBにいなかった場合
-    if result.data is None:
-        raise HTTPException(
-            status_code = 404,
-            detail="Pet state not found"
-        )
-        
-    pet = result.data
-    
-    current_energy = pet["energy"]
-    current_intimacy = pet["intimacy"]
-    interaction_history = pet["interaction_history"] or []
-    interaction_summary = pet["interaction_summary"] or ""
-    print("Pet state loaded from Supabase:")
-    print(f"energy: {current_energy}")
-    print(f"intimacy: {current_intimacy}")
-    print(f"history count: {len(interaction_history)}")
-    
-    prompt = f"""
-    ### 現在
-    ユーザーが犬を撫でた
-    
-    **Context:**
-    - エネルギー: {current_energy} (0.0-1.0)
-    - 今の親密度: {current_intimacy} (0.0-1.0)
-    - 撫でた秒数: {req.petting_duration}
-    - 直近の触れ合い履歴: {json.dumps(interaction_history, ensure_ascii=False)}
-    - 過去の交流の要約: {interaction_summary or "まだ要約された過去の交流はありません"}
-    **行うこと:**
-    親密度とエネルギーを決定する。出力はJSON形式。
-    """
-
-    resp = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=[PETTING_SYSTEM_PROMPT, prompt],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=PettingResponseSchema,
-            temperature=0.5,
-        ),
-    )
-
-    try:
-        if hasattr(resp, "parsed") and resp.parsed:
-            data = dict(resp.parsed)
-        else:
-            data = json.loads(resp.text)
-        
-        new_energy = float(data["energy"])
-        new_intimacy = float(data["intimacy"])
-        comment = str(data["comment"])
-        
-    except Exception as e:
-        print("JSON Parse Error (Train):", e)
-        return {
-            "intimacy": current_intimacy,
-            "energy": current_energy,
-            "comment": "Error"
-        }
-        
-    new_history_item = {
-        "type": "petting",
-        "petting_duration": req.petting_duration,
-        "before_energy": current_energy,
-        "after_energy": new_energy,
-        "before_intimacy": current_intimacy,
-        "after_intimacy": new_intimacy,
-        "comment": comment,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    
-    updated_history = interaction_history + [new_history_item]
-    # 履歴を圧縮すべきか判定->すべきだったら圧縮まで行う
-    interaction_summary,interaction_history,compressed = compress_history_if_needed(
-        client = client,
-        interaction_summary = interaction_summary,
-        interaction_history = updated_history,
-    )
-    
-    # supabaseを更新
-    try:
-        update_result = (
-            supabase
-            .table("pet_states")
-            .update({
-                "energy": new_energy,
-                "intimacy": new_intimacy,
-                "interaction_history": interaction_history,
-                "interaction_summary": interaction_summary,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            })
-            .eq("id",str(req.pet_id))
-            .execute()
-        )
-    except Exception as e:
-        print("Supabase Update error:", e)
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to save updated pet state",
-        )
-        
-    if not update_result.data:
-        raise HTTPException(
-            status_code=500,
-            detail="Pet state was not updated",
-        )
-    response_data = {
-        "energy": new_energy,
-        "intimacy": new_intimacy,
-        "comment": comment,
-        "compressed": compressed,
-    }
-        
-    print(f"")
-    print(f"[petting] ={data}")
-    return response_data
-
-
-# =============================================================================
 # 4. Pet Vibration API (撫で始め用)
+# 振動パターンと、撫でた後の親密度・エネルギーを同時に決める。
+# Unityへ返すのは振動だけ。親密度とエネルギーはDBに保存する。
 # =============================================================================
 # クライアントからのリクエスト
 class VibrationRequest(BaseModel):
     pet_id: UUID
 
 # Geminiからのレスポンス定義
-# 振動パターンとコメントを返す
+# 振動・撫でた後の親密度・エネルギー・コメントを返す
+# HTTPレスポンスに載せるのは振動とコメントだけ
 VibrationResponseSchema = types.Schema(
     type=types.Type.OBJECT,
     properties={
@@ -571,16 +403,25 @@ VibrationResponseSchema = types.Schema(
                 "stroke",
             ],
         ),
+        "intimacy": types.Schema(type=types.Type.NUMBER),
+        "energy": types.Schema(type=types.Type.NUMBER),
         "comment": types.Schema(type=types.Type.STRING),
     },
-    required=["vibration_pattern", "comment"],
+    required=["vibration_pattern", "intimacy", "energy", "comment"],
 )
 
 VIBRATION_SYSTEM_PROMPT = """
 あなたは、MR環境でユーザーと生活する仮想の犬です。
 ユーザーに安心感や癒しを与えることを目的としています。
 
-ユーザーが犬を撫で始めたときに、現在のエネルギー、親密度、および過去の触れ合い履歴を考慮し、提示する触覚フィードバックを1つ選択してください。
+ユーザーが犬を撫でたときに、現在のエネルギー、親密度、および過去の触れ合い履歴を考慮し、次の3つを同時に決めてください。
+
+* 提示する触覚フィードバックを1つ
+* 撫でた後の親密度
+* 撫でた後のエネルギー
+
+振動パターンは撫でる前の energy と intimacy で選んでください。
+intimacy と energy の出力は、撫でた後の値にしてください。
 
 ## 入力値
 
@@ -602,10 +443,10 @@ VIBRATION_SYSTEM_PROMPT = """
 以下の候補から必ず1つだけ選択してください。
 
 * heartbeat_fast
-  速い心拍。強い緊張や警戒を表す。
+  速い心拍。強い緊張や警戒を表す。興奮していて喜んでいる時もこれを選ぶ。
 
 * heartbeat_slow:
-  弱い心拍。元気のなさや軽い不安を表す。
+  弱い心拍。眠いとき・リラックスしている時・疲れている時の状態を表す。
 
 * breathing_slow:
   ゆっくりした呼吸。深い安心感やリラックスした状態を表す。
@@ -626,6 +467,24 @@ VIBRATION_SYSTEM_PROMPT = """
 * intimacyとenergyがともに高い場合は、喜びや活発さを示すパターンを優先する。
 * energyが低い場合は、激しく活発なパターンを避ける。
 * 生命感の演出のため、なるべく同じ反応を連続で選択するのは避ける。
+* ずっと同じ反応を続けるのは避ける。（ずっとstrokeを選ぶなど）
+
+## 親密度とエネルギー
+
+撫で始めた時点の値を基準に、撫でた後の値を決めてください。
+
+* intimacy:
+  0.0以上1.0以下の、撫でた後の親密度。
+  たまに0.01前後上げる。
+  すでに1.0に近い場合はほとんど上げない。
+  撫ですぎた場合は下げる
+
+* energy:
+  0.0以上1.0以下の、撫でた後のエネルギー。
+  撫でられて嬉しかったとき、満足したときにだけ少し増やす。
+  滅多に増やさない。疲れているときは増やさない。
+  撫ですぎた場合は下げる
+  0.01前後で上下させる
 
 ## 出力形式
 
@@ -634,15 +493,19 @@ VIBRATION_SYSTEM_PROMPT = """
 
 {
 "vibration_pattern": "heartbeat_fastからstrokeまでのいずれか1つ",
+"intimacy": 0.0,
+"energy": 0.0,
 "comment": "犬の気持ちと選択理由を20文字以上40文字以下の日本語で記述"
 }
 
 ## 出力上の制約
 
 * vibration_patternには、指定された6種類以外の値を出力しないこと。
+* intimacy と energy は 0.0 以上 1.0 以下の数値にすること。
+* intimacy と energy は、入力の現在値を基準に更新した撫でた後の値にすること。
 * JSONに指定されていないキーを追加しないこと。
 * commentに改行を含めないこと。
-* 入力値を出力にそのまま書き写さないこと。
+* commentに入力の数値をそのまま書き写さないこと。
   """
 
     
@@ -710,7 +573,10 @@ def vibration_dog(req: VibrationRequest):
     - 直近の触れ合い履歴: {json.dumps(interaction_history, ensure_ascii=False)}
     - 過去の交流の要約: {interaction_summary or "まだ要約された過去の交流はありません"}
     **行うこと:**
-    現在の状態と過去の履歴を考慮し、 触覚フィードバックの振動パターンを1つ決定してください。
+    現在の状態と過去の履歴を考慮し、次の3つを決めてください。
+    - 触覚フィードバックの振動パターンを1つ。撫でる前の状態で選ぶこと。
+    - 撫でた後の親密度
+    - 撫でた後のエネルギー
     """
     gemini_start = time.perf_counter()
 
@@ -750,6 +616,8 @@ def vibration_dog(req: VibrationRequest):
             data = json.loads(resp.text)
             
         vibration_pattern = str(data["vibration_pattern"])
+        new_intimacy = float(data["intimacy"])
+        new_energy = float(data["energy"])
         comment = str(data["comment"])
     except Exception as e:
         print("JSON Parse Error (Vibration):", e)
@@ -760,9 +628,11 @@ def vibration_dog(req: VibrationRequest):
     
     new_history_item = {
         "type": "vibration",
-        "intimacy": intimacy,
-        "energy": energy,
         "vibration_pattern": vibration_pattern,
+        "before_energy": energy,
+        "after_energy": new_energy,
+        "before_intimacy": intimacy,
+        "after_intimacy": new_intimacy,
         "comment": comment,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -785,6 +655,8 @@ def vibration_dog(req: VibrationRequest):
             supabase
             .table("pet_states")
             .update({
+                "energy": new_energy,
+                "intimacy": new_intimacy,
                 "interaction_history": interaction_history,
                 "interaction_summary": interaction_summary,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -828,7 +700,11 @@ def vibration_dog(req: VibrationRequest):
     }
         
     print(f"")
-    print(f"[vibration] ={data}")
+    print(
+        f"[vibration] pattern={vibration_pattern} "
+        f"intimacy {intimacy} -> {new_intimacy} "
+        f"energy {energy} -> {new_energy}"
+    )
     return response_data
 
 
