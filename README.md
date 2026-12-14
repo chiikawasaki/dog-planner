@@ -62,6 +62,14 @@ FastAPI + Gemini + Supabase で動くペットの行動生成 API です。ペ�
 uvicorn server_gemini:app --reload --host 0.0.0.0 --port 8000
 ```
 
+Meta Quest からこのサーバーに繋ぐときは、Quest 側の `localhost:8000` を Mac の 8000 番へ転送する必要があります。Quest を USB で繋いだ状態で、サーバー起動後に次を実行してください。
+
+```bash
+adb reverse tcp:8000 tcp:8000
+```
+
+Quest 上のアプリは `http://127.0.0.1:8000` を叩きます。ケーブルを抜き差ししたり Quest を再起動したりすると転送は切れるので、そのたびに同じコマンドを打ち直してください。
+
 エンドポイントは 6 つあります。
 
 | エンドポイント | 用途 |
